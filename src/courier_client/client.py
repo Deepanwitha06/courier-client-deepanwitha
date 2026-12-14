@@ -83,10 +83,14 @@ class FastShipClient:
         self.close()
 
 
-client = FastShipClient(token="my-token")
+"""client=FastShipClient(token="my-token")
 print(client.masked_authorization)
 with FastShipClient.from_env() as client:
     print(client.masked_authorization)
     print(client.base_url)
     print(client.timeout)
-client.close()
+client.close()"""
+
+client = FastShipClient.from_env() 
+print(client.session.headers['User-Agent']) 
+print(client.session.headers['Authorization']) 

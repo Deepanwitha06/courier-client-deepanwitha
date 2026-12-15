@@ -6,7 +6,8 @@ from typing import Any
 
 import requests
 
-from courier_client.models import Shipment, ShipmentRequest
+from courier_client.errors import ShipmentNotFound
+from courier_client.models import Shipment, ShipmentRequest, Tracking
 
 
 class FastShipClient:
@@ -124,6 +125,26 @@ class FastShipClient:
             eta=date.fromisoformat(data["eta"]),
         )
 
+    """ Milestone 4: Tracking """
+
+    def track(self, awb: str) -> Tracking:
+        """Retrieve tracking details for a shipment."""
+
+        response = self.request("GET", f"/shipments/{awb}")
+        if response.status_code == 404:
+            raise ShipmentNotFound(awb)
+
+        response.raise_for_status()
+        data = response.json()
+        events = data["events"]
+        latest_event = events[-1]
+
+        return Tracking(
+            awb=data["awb"],
+            status=data["status"],
+            last_event=f"{latest_event['note']} at {latest_event['location']}",
+        )
+
 
 """  Mileston 2: practice input
 client=FastShipClient(token="my-token")
@@ -132,11 +153,11 @@ with FastShipClient.from_env() as client:
     print(client.masked_authorization)
     print(client.base_url)
     print(client.timeout)
-client.close()"""
+client.close()
 
-""" Milestone 2: sample input
+ Milestone 2: sample input
 client = FastShipClient.from_env() 
 print(client.session.headers['User-Agent']) 
-print(client.session.headers['Authorization']) """
+print(client.session.headers['Authorization'])
 
-""" Milestone 3: sample input in m3_demo.py"""
+Milestone 3: sample input in m3_demo.py"""

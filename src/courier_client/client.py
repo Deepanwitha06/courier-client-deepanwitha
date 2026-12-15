@@ -6,7 +6,7 @@ from typing import Any
 
 import requests
 
-from courier_client.errors import ShipmentNotFound
+from courier_client.errors import ShipmentNotFound,AlreadyPickedUp
 from courier_client.models import Shipment, ShipmentRequest, Tracking
 
 
@@ -145,6 +145,28 @@ class FastShipClient:
             last_event=f"{latest_event['note']} at {latest_event['location']}",
         )
 
+
+    """ Milestone 5: Update adress and cancel"""
+    def update_address(self,awb:str,address:dict[str,str])->None:
+        """Update the delivery address of shipment"""
+
+        response=self.request(
+            "PUT",
+            f"/shipments/{awb}/address",
+            json=address,
+        )
+
+        response.raise_for_status
+
+
+    def cancel(self,awb:str)->None:
+        """ Cancel a shipment"""
+
+        response=self.request("DELETE",f"/shipments/{awb}")
+        if response.status_code==409:
+            raise AlreadyPickedUp(awb)
+
+        response.raise_for_status()
 
 """  Mileston 2: practice input
 client=FastShipClient(token="my-token")

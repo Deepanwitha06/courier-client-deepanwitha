@@ -8,6 +8,12 @@ import requests
 
 from courier_client.errors import *
 from courier_client.models import Shipment, ShipmentRequest, Tracking
+from courier_client.retry import (
+    MAX_ATTEMPTS,
+    is_retryable_request,
+    is_retryable_status,
+    wait_before_retry,
+)
 
 
 class FastShipClient:
@@ -79,24 +85,69 @@ class FastShipClient:
         timeout: tuple[float, float] | None = None,
         **kwargs: Any,
     ) -> requests.Response:
-        """Send an HTTP request and convert failures into courier exceptions."""
+        """Send an HTTP request with retries and centralized error handling."""
 
         url = f"{self.base_url}/{path.lstrip('/')}"
 
-        try:
-            response = self.session.request(
-                method=method,
-                url=url,
-                timeout=timeout if timeout is not None else self.timeout,
-                **kwargs,
-            )
-        # exceptions that might be caused before the response return
-        except requests.exceptions.Timeout as exc:
-            raise UpstreamTimeout("Courier API is unavailable") from exc
-        except requests.exceptions.ConnectionError as exc:
-            raise UpstreamUnavailable("Courier API is unavailable") from exc
+        # M7: Retry logic
+        request_headers = kwargs.get("headers", {})
+        retry_allowed = is_retryable_request(method, request_headers)
+        response = None
 
-        # below 400 includes informational,success and redirection
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+
+            try:
+                response = self.session.request(
+                    method=method,
+                    url=url,
+                    timeout=timeout if timeout is not None else self.timeout,
+                    **kwargs,
+                )
+
+            # exceptions that might be caused before the response return
+            except requests.exceptions.Timeout as exc:
+                if retry_allowed and attempt < MAX_ATTEMPTS:
+                    wait_before_retry(attempt)
+                    continue
+
+                raise UpstreamTimeout("Courier API is unavailable") from exc
+
+            except requests.exceptions.ConnectionError as exc:
+                if retry_allowed and attempt < MAX_ATTEMPTS:
+                    wait_before_retry(attempt)
+                    continue
+
+                raise UpstreamUnavailable("Courier API is unavailable") from exc
+
+            # Retry temporary HTTP errors
+            if (
+                is_retryable_status(response.status_code)
+                and retry_allowed
+                and attempt < MAX_ATTEMPTS
+            ):
+                retry_after_header = response.headers.get("Retry-After")
+
+                try:
+                    retry_after = (
+                        int(retry_after_header)
+                        if retry_after_header is not None
+                        else None
+                    )
+                except ValueError:
+                    retry_after = None
+
+                wait_before_retry(
+                    attempt,
+                    retry_after=retry_after,
+                )
+                continue
+
+            break
+
+        if response is None:
+            raise CourierError("Courier API request failed")
+
+        # below 400 includes informational, success and redirection
         if response.status_code < 400:
             return response
 
@@ -119,7 +170,7 @@ class FastShipClient:
 
         error_code = error_info.get(
             "code"
-        )  # if message is missing or invalid , a fallback created eg:HTTP 500 error
+        )  # if message is missing or invalid, a fallback is created
 
         path_parts = path.strip("/").split("/")
         awb = (
@@ -129,26 +180,34 @@ class FastShipClient:
         )
 
         status = response.status_code
+
         if status == 400:
             raise BadRequest(message)
+
         if status in (401, 403):
             raise AuthenticationError(message)
+
         if status == 404:
             raise ShipmentNotFound(awb, message)
+
         if status == 409:
             if error_code == "ALREADY_PICKED_UP":
                 raise CancellationNotAllowed(awb)
             raise ConflictError(message)
+
         if status == 422:
             field_errors = error_info.get("fields", {})
             if not isinstance(field_errors, dict):
                 field_errors = {}
+
             raise ValidationFailed(
                 field_errors=field_errors,
                 message=message,
             )
+
         if status == 429:
             retry_after_header = response.headers.get("Retry-After")
+
             try:
                 retry_after = (
                     int(retry_after_header) if retry_after_header is not None else None
@@ -209,7 +268,7 @@ class FastShipClient:
 
         if response.status_code != 201:
             response.raise_for_status()
-            raise RuntimeError(f"Expected HTTP 201,received {response.status_code}")
+            raise RuntimeError(f"Expected HTTP 201, received {response.status_code}")
 
         data = response.json()
 
@@ -262,7 +321,7 @@ class FastShipClient:
         response.raise_for_status()
 
 
-"""  Mileston 2: practice input
+""" Milestone 2: practice input
 client=FastShipClient(token="my-token")
 print(client.masked_authorization)
 with FastShipClient.from_env() as client:
@@ -271,9 +330,10 @@ with FastShipClient.from_env() as client:
     print(client.timeout)
 client.close()
 
- Milestone 2: sample input
-client = FastShipClient.from_env() 
-print(client.session.headers['User-Agent']) 
+Milestone 2: sample input
+client = FastShipClient.from_env()
+print(client.session.headers['User-Agent'])
 print(client.session.headers['Authorization'])
 
-Milestone 3: sample input in m3_demo.py"""
+Milestone 3: sample input in m3_demo.py
+"""

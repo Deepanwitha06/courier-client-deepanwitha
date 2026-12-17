@@ -6,7 +6,7 @@ from typing import Any
 
 import requests
 
-from courier_client.errors import ShipmentNotFound,AlreadyPickedUp
+from courier_client.errors import *
 from courier_client.models import Shipment, ShipmentRequest, Tracking
 
 
@@ -62,15 +62,109 @@ class FastShipClient:
         timeout: tuple[float, float] | None = None,
         **kwargs: Any,
     ) -> requests.Response:
-        url = f"{self.base_url}/{path.lstrip('/')}"
+        """Send a request through the centralized error handler."""
 
-        response = self.session.request(
-            method=method,
-            url=url,
-            timeout=timeout if timeout is not None else self.timeout,
+        return self._request(
+            method,
+            path,
+            timeout=timeout,
             **kwargs,
         )
-        return response
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        timeout: tuple[float, float] | None = None,
+        **kwargs: Any,
+    ) -> requests.Response:
+        """Send an HTTP request and convert failures into courier exceptions."""
+
+        url = f"{self.base_url}/{path.lstrip('/')}"
+
+        try:
+            response = self.session.request(
+                method=method,
+                url=url,
+                timeout=timeout if timeout is not None else self.timeout,
+                **kwargs,
+            )
+        # exceptions that might be caused before the response return
+        except requests.exceptions.Timeout as exc:
+            raise UpstreamTimeout("Courier API is unavailable") from exc
+        except requests.exceptions.ConnectionError as exc:
+            raise UpstreamUnavailable("Courier API is unavailable") from exc
+
+        # below 400 includes informational,success and redirection
+        if response.status_code < 400:
+            return response
+
+        try:
+            payload = response.json()  # if the response can be of json
+        except ValueError:
+            payload = {}  # if not then {}
+
+        if isinstance(payload, dict):  # if payload is dictionary
+            error_info = payload.get("error", {})
+        else:
+            error_info = {}
+
+        if not isinstance(error_info, dict):
+            error_info = {}
+
+        message = error_info.get("message")
+        if not isinstance(message, str) or not message:
+            message = f"HTTP {response.status_code} error"
+
+        error_code = error_info.get(
+            "code"
+        )  # if message is missing or invalid , a fallback created eg:HTTP 500 error
+
+        path_parts = path.strip("/").split("/")
+        awb = (
+            path_parts[1]
+            if len(path_parts) > 1 and path_parts[0] == "shipments"
+            else ""
+        )
+
+        status = response.status_code
+        if status == 400:
+            raise BadRequest(message)
+        if status in (401, 403):
+            raise AuthenticationError(message)
+        if status == 404:
+            raise ShipmentNotFound(awb, message)
+        if status == 409:
+            if error_code == "ALREADY_PICKED_UP":
+                raise CancellationNotAllowed(awb)
+            raise ConflictError(message)
+        if status == 422:
+            field_errors = error_info.get("fields", {})
+            if not isinstance(field_errors, dict):
+                field_errors = {}
+            raise ValidationFailed(
+                field_errors=field_errors,
+                message=message,
+            )
+        if status == 429:
+            retry_after_header = response.headers.get("Retry-After")
+            try:
+                retry_after = (
+                    int(retry_after_header) if retry_after_header is not None else None
+                )
+            except ValueError:
+                retry_after = None
+
+            raise RateLimited(
+                retry_after=retry_after,
+                message=message,
+            )
+
+        if status in (500, 502, 503, 504):
+            raise ServerError(message)
+
+        raise CourierError(message)
 
     def close(self) -> None:
         self.session.close()
@@ -131,8 +225,8 @@ class FastShipClient:
         """Retrieve tracking details for a shipment."""
 
         response = self.request("GET", f"/shipments/{awb}")
-        if response.status_code == 404:
-            raise ShipmentNotFound(awb)
+        """if response.status_code == 404:
+            raise ShipmentNotFound(awb)"""  # _request takes care of this
 
         response.raise_for_status()
         data = response.json()
@@ -145,28 +239,28 @@ class FastShipClient:
             last_event=f"{latest_event['note']} at {latest_event['location']}",
         )
 
-
     """ Milestone 5: Update adress and cancel"""
-    def update_address(self,awb:str,address:dict[str,str])->None:
+
+    def update_address(self, awb: str, address: dict[str, str]) -> None:
         """Update the delivery address of shipment"""
 
-        response=self.request(
+        response = self.request(
             "PUT",
             f"/shipments/{awb}/address",
             json=address,
         )
 
-        response.raise_for_status
+        response.raise_for_status()
 
+    def cancel(self, awb: str) -> None:
+        """Cancel a shipment"""
 
-    def cancel(self,awb:str)->None:
-        """ Cancel a shipment"""
-
-        response=self.request("DELETE",f"/shipments/{awb}")
-        if response.status_code==409:
-            raise AlreadyPickedUp(awb)
+        response = self.request("DELETE", f"/shipments/{awb}")
+        """if response.status_code == 409:
+            raise CancellationNotAllowed(awb)"""  # _request takes care of this
 
         response.raise_for_status()
+
 
 """  Mileston 2: practice input
 client=FastShipClient(token="my-token")

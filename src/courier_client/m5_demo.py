@@ -7,27 +7,28 @@ Demonstrate 2 actions:
 import responses
 
 from courier_client.client import FastShipClient
-from courier_client.errors import AlreadyPickedUp
+from courier_client.errors import CancellationNotAllowed
+
 
 @responses.activate
-def main()->None:
+def main() -> None:
 
     awb = "FS123456789"
 
-    #updating the address
+    # updating the address
     responses.put(
         f"https://api.fastship.example/v1/shipments/{awb}/address",
         status=200,
     )
 
-    #cancel a shipment
-    responses.delete( 
+    # cancel a shipment
+    responses.delete(
         f"https://api.fastship.example/v1/shipments/{awb}",
         status=204,
     )
 
-    #cancel a shipment (conflict)
-    responses.delete( 
+    # cancel a shipment (conflict)
+    responses.delete(
         f"https://api.fastship.example/v1/shipments/{awb}",
         status=409,
     )
@@ -37,9 +38,9 @@ def main()->None:
         "city": "Chennai",
         "pincode": "600002",
     }
-    
+
     with FastShipClient(token="demo-token") as client:
-        client.update_address(awb,address)
+        client.update_address(awb, address)
         print("Shipment address updated successfully")
 
         client.cancel(awb)
@@ -47,9 +48,9 @@ def main()->None:
 
         try:
             client.cancel(awb)
-        except AlreadyPickedUp as error:
+        except CancellationNotAllowed as error:
             print(error)
 
-if __name__=="__main__":
-    main()
 
+if __name__ == "__main__":
+    main()

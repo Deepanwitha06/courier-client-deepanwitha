@@ -387,3 +387,66 @@ Successfully implemented shipment address updates and cancellation using PUT and
 
 This release completes the foundational courier client implementation through Milestone 5.
 
+
+## M6: Error Handling
+
+### Objective
+Implement centralized HTTP error handling by mapping API response status codes and network failures to custom exceptions.
+
+### Concepts Covered
+- Custom exception classes and inheritance.
+- Centralized request handling using `_request()`.
+- HTTP status code handling.
+- Exception chaining using `raise ... from exc`.
+- Handling invalid or non-JSON error responses.
+- Extracting error details from API responses.
+- Handling rate-limit information using the `Retry-After` header.
+
+### Exception Mapping
+
+| HTTP Status / Error | Custom Exception |
+|---|---|
+| 400 | `BadRequest` |
+| 401, 403 | `AuthenticationError` |
+| 404 | `ShipmentNotFound` |
+| 409 | `ConflictError` |
+| 409 - ALREADY_PICKED_UP | `CancellationNotAllowed` |
+| 422 | `ValidationFailed` |
+| 429 | `RateLimited` |
+| 500, 502, 503, 504 | `ServerError` |
+| Request timeout | `UpstreamTimeout` |
+| Connection error | `UpstreamUnavailable` |
+
+All custom exceptions inherit from the base `CourierError` class.
+
+### Implementation
+- Added custom exception classes in `errors.py`.
+- Implemented `_request()` to centralize HTTP request execution and response validation.
+- Updated the existing `request()` method to delegate to `_request()`.
+- Mapped HTTP status codes to appropriate custom exceptions.
+- Extracted error messages and field validation details from API responses.
+- Extracted the `Retry-After` header for rate-limit responses.
+- Handled timeout and connection errors separately.
+- Added safe handling for invalid JSON error responses.
+
+### Demo
+Created `m6_demo.py` to demonstrate HTTP error handling using mocked API responses with the `responses` library.
+
+The demonstration covers:
+- Bad request
+- Authentication failure
+- Shipment not found
+- Shipment cancellation conflict
+- Validation failure
+- Rate limiting
+- Server error
+
+### Validation
+- Black formatting check
+- Ruff linting check
+- Mypy static type checking
+
+### Outcome
+Successfully implemented centralized error handling with custom exceptions for HTTP errors and network failures.
+
+**Note:** Retryable errors are identified in M6. Actual retry logic and exponential backoff are covered in M7.

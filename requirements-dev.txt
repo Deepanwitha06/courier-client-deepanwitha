@@ -1,3 +1,5 @@
-requestspython -m pip install --upgrade pip
-pip install -e ".[dev]"
+requests
 responses
+ruff
+black
+mypy

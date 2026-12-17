@@ -1,6 +1,9 @@
 """Authenticated HTTP session client for the FastShip API."""
 
+import logging
 import os
+import time
+import uuid
 from datetime import date
 from typing import Any
 
@@ -14,6 +17,8 @@ from courier_client.retry import (
     is_retryable_status,
     wait_before_retry,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class FastShipClient:
@@ -44,7 +49,6 @@ class FastShipClient:
             }
         )
 
-    # just an alternative to create class
     @classmethod
     def from_env(
         cls,
@@ -57,8 +61,6 @@ class FastShipClient:
     @property
     def masked_authorization(self) -> str:
         return "Bearer ********"
-
-    """ Insterad of get_shipment, put_shipment etc we use request to define all the methods"""
 
     def request(
         self,
@@ -85,7 +87,7 @@ class FastShipClient:
         timeout: tuple[float, float] | None = None,
         **kwargs: Any,
     ) -> requests.Response:
-        """Send an HTTP request with retries and centralized error handling."""
+        """Send an HTTP request with retries, logging and error handling."""
 
         url = f"{self.base_url}/{path.lstrip('/')}"
 
@@ -96,6 +98,9 @@ class FastShipClient:
 
         for attempt in range(1, MAX_ATTEMPTS + 1):
 
+            # M9: Start measuring request duration
+            start_time = time.perf_counter()
+
             try:
                 response = self.session.request(
                     method=method,
@@ -104,8 +109,19 @@ class FastShipClient:
                     **kwargs,
                 )
 
-            # exceptions that might be caused before the response return
             except requests.exceptions.Timeout as exc:
+
+                duration_ms = (time.perf_counter() - start_time) * 1000
+                request_id = str(uuid.uuid4())
+
+                logger.info(
+                    "HTTP %s %s status=ERROR duration_ms=%.2f request_id=%s",
+                    method.upper(),
+                    path,
+                    duration_ms,
+                    request_id,
+                )
+
                 if retry_allowed and attempt < MAX_ATTEMPTS:
                     wait_before_retry(attempt)
                     continue
@@ -113,13 +129,38 @@ class FastShipClient:
                 raise UpstreamTimeout("Courier API is unavailable") from exc
 
             except requests.exceptions.ConnectionError as exc:
+
+                duration_ms = (time.perf_counter() - start_time) * 1000
+                request_id = str(uuid.uuid4())
+
+                logger.info(
+                    "HTTP %s %s status=ERROR duration_ms=%.2f request_id=%s",
+                    method.upper(),
+                    path,
+                    duration_ms,
+                    request_id,
+                )
+
                 if retry_allowed and attempt < MAX_ATTEMPTS:
                     wait_before_retry(attempt)
                     continue
 
                 raise UpstreamUnavailable("Courier API is unavailable") from exc
 
-            # Retry temporary HTTP errors
+            # M9: Log every HTTP response, including retry responses
+            duration_ms = (time.perf_counter() - start_time) * 1000
+            request_id = response.headers.get("X-Request-ID") or str(uuid.uuid4())
+
+            logger.info(
+                "HTTP %s %s status=%s duration_ms=%.2f request_id=%s",
+                method.upper(),
+                path,
+                response.status_code,
+                duration_ms,
+                request_id,
+            )
+
+            # M7: Retry temporary HTTP errors
             if (
                 is_retryable_status(response.status_code)
                 and retry_allowed
@@ -147,16 +188,16 @@ class FastShipClient:
         if response is None:
             raise CourierError("Courier API request failed")
 
-        # below 400 includes informational, success and redirection
+        # Below 400 includes informational, success and redirection
         if response.status_code < 400:
             return response
 
         try:
-            payload = response.json()  # if the response can be of json
+            payload = response.json()
         except ValueError:
-            payload = {}  # if not then {}
+            payload = {}
 
-        if isinstance(payload, dict):  # if payload is dictionary
+        if isinstance(payload, dict):
             error_info = payload.get("error", {})
         else:
             error_info = {}
@@ -168,9 +209,7 @@ class FastShipClient:
         if not isinstance(message, str) or not message:
             message = f"HTTP {response.status_code} error"
 
-        error_code = error_info.get(
-            "code"
-        )  # if message is missing or invalid, a fallback is created
+        error_code = error_info.get("code")
 
         path_parts = path.strip("/").split("/")
         awb = (
@@ -239,14 +278,14 @@ class FastShipClient:
     ) -> None:
         self.close()
 
-    """ MILESTONE 3: CREATE_SHIPMENT"""
+    """ MILESTONE 3: CREATE_SHIPMENT """
 
     def create_shipment(
         self,
         request: ShipmentRequest,
         idempotency_key: str,
     ) -> Shipment:
-        """Create a shipment using the courier API"""
+        """Create a shipment using the courier API."""
 
         payload = {
             "order_id": request.order_id,
@@ -278,16 +317,14 @@ class FastShipClient:
             eta=date.fromisoformat(data["eta"]),
         )
 
-    """ Milestone 4: Tracking """
+    """ MILESTONE 4: TRACKING """
 
     def track(self, awb: str) -> Tracking:
         """Retrieve tracking details for a shipment."""
 
         response = self.request("GET", f"/shipments/{awb}")
-        """if response.status_code == 404:
-            raise ShipmentNotFound(awb)"""  # _request takes care of this
-
         response.raise_for_status()
+
         data = response.json()
         events = data["events"]
         latest_event = events[-1]
@@ -298,10 +335,10 @@ class FastShipClient:
             last_event=f"{latest_event['note']} at {latest_event['location']}",
         )
 
-    """ Milestone 5: Update adress and cancel"""
+    """ MILESTONE 5: UPDATE ADDRESS AND CANCEL """
 
     def update_address(self, awb: str, address: dict[str, str]) -> None:
-        """Update the delivery address of shipment"""
+        """Update the delivery address of a shipment."""
 
         response = self.request(
             "PUT",
@@ -312,15 +349,12 @@ class FastShipClient:
         response.raise_for_status()
 
     def cancel(self, awb: str) -> None:
-        """Cancel a shipment"""
+        """Cancel a shipment."""
 
         response = self.request("DELETE", f"/shipments/{awb}")
-        """if response.status_code == 409:
-            raise CancellationNotAllowed(awb)"""  # _request takes care of this
-
         response.raise_for_status()
 
-    """ M7: pagination"""
+    """ MILESTONE 8: PAGINATION """
 
     def iter_shipments(
         self,
@@ -328,10 +362,11 @@ class FastShipClient:
         page_size: int = 100,
     ):
         """Retrieve shipments page by page using lazy pagination."""
+
         page = 1
 
         while True:
-            params :dict[str, Any] = {
+            params: dict[str, Any] = {
                 "page": page,
                 "page_size": page_size,
             }
@@ -346,6 +381,7 @@ class FastShipClient:
             )
 
             data = response.json()
+
             for item in data["items"]:
                 yield Shipment(
                     awb=item["awb"],
@@ -354,25 +390,30 @@ class FastShipClient:
                 )
 
             next_page = data.get("next_page")
+
             if next_page is None:
                 break
 
             page = next_page
 
 
-""" Milestone 2: practice input
-client=FastShipClient(token="my-token")
+""" Milestone 2: Practice input
+
+client = FastShipClient(token="my-token")
 print(client.masked_authorization)
+
 with FastShipClient.from_env() as client:
     print(client.masked_authorization)
     print(client.base_url)
     print(client.timeout)
+
 client.close()
 
-Milestone 2: sample input
-client = FastShipClient.from_env()
-print(client.session.headers['User-Agent'])
-print(client.session.headers['Authorization'])
+Milestone 2: Sample input
 
-Milestone 3: sample input in m3_demo.py
+client = FastShipClient.from_env()
+print(client.session.headers["User-Agent"])
+print(client.session.headers["Authorization"])
+
+Milestone 3: Sample input in m3_demo.py
 """

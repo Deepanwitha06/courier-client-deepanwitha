@@ -1,13 +1,13 @@
-
 """M7: Demonstrate retries and exponential backoff."""
+
 import requests
 import responses
+from collections.abc import Callable
 
 from courier_client import client as client_module
 from courier_client.client import FastShipClient
 from courier_client.errors import ServerError
 from courier_client.retry import wait_before_retry as original_wait_before_retry
-
 
 BASE_URL = "https://api.fastship.example/v1"
 
@@ -18,6 +18,8 @@ waits: list[float] = []
 def no_wait_before_retry(
     attempt: int,
     retry_after: int | None = None,
+    sleep_func: Callable[[float], None] = lambda delay: None,
+    random_func: Callable[[float, float], float] = lambda low, high: 1.0,
 ) -> float:
     """Record the delay without actually sleeping."""
 
@@ -199,17 +201,13 @@ def main() -> None:
         responses.add(
             responses.GET,
             connection_url,
-            body=requests.exceptions.ConnectionError(
-                "Connection lost"
-            ),
+            body=requests.exceptions.ConnectionError("Connection lost"),
         )
 
         responses.add(
             responses.GET,
             connection_url,
-            body=requests.exceptions.ConnectionError(
-                "Connection lost"
-            ),
+            body=requests.exceptions.ConnectionError("Connection lost"),
         )
 
         responses.add(
@@ -245,17 +243,13 @@ def main() -> None:
         responses.add(
             responses.GET,
             timeout_url,
-            body=requests.exceptions.Timeout(
-                "Request timed out"
-            ),
+            body=requests.exceptions.Timeout("Request timed out"),
         )
 
         responses.add(
             responses.GET,
             timeout_url,
-            body=requests.exceptions.Timeout(
-                "Request timed out"
-            ),
+            body=requests.exceptions.Timeout("Request timed out"),
         )
 
         responses.add(
@@ -277,7 +271,6 @@ def main() -> None:
         print(f"Final response: HTTP {response.status_code}")
         print(f"Total attempts: {attempts}")
         print(f"Waiting times: {waits}\n")
-
 
         print("M7 DEMO COMPLETED")
 

@@ -320,6 +320,45 @@ class FastShipClient:
 
         response.raise_for_status()
 
+    """ M7: pagination"""
+
+    def iter_shipments(
+        self,
+        status: str | None = None,
+        page_size: int = 100,
+    ):
+        """Retrieve shipments page by page using lazy pagination."""
+        page = 1
+
+        while True:
+            params :dict[str, Any] = {
+                "page": page,
+                "page_size": page_size,
+            }
+
+            if status is not None:
+                params["status"] = status
+
+            response = self.request(
+                "GET",
+                "/shipments",
+                params=params,
+            )
+
+            data = response.json()
+            for item in data["items"]:
+                yield Shipment(
+                    awb=item["awb"],
+                    status=item["status"],
+                    eta=date.fromisoformat(item["eta"]),
+                )
+
+            next_page = data.get("next_page")
+            if next_page is None:
+                break
+
+            page = next_page
+
 
 """ Milestone 2: practice input
 client=FastShipClient(token="my-token")

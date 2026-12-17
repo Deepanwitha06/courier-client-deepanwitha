@@ -1,8 +1,9 @@
 """M7: Demonstrate retries and exponential backoff."""
 
+from collections.abc import Callable
+
 import requests
 import responses
-from collections.abc import Callable
 
 from courier_client import client as client_module
 from courier_client.client import FastShipClient

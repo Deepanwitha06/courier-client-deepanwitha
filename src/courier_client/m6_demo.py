@@ -2,19 +2,38 @@
 
 import responses
 
+from courier_client import client as client_module
 from courier_client.client import FastShipClient
 from courier_client.errors import (
     CourierError,
     RateLimited,
     ValidationFailed,
 )
+from courier_client.retry import wait_before_retry as original_wait_before_retry
+
 
 BASE_URL = "https://api.fastship.example/v1"
+
+
+def no_wait_before_retry(
+    attempt: int,
+    retry_after: int | None = None,
+) -> float:
+    """Calculate retry delay without actually waiting."""
+
+    return original_wait_before_retry(
+        attempt,
+        retry_after=retry_after,
+        sleep_func=lambda delay: None,
+    )
 
 
 @responses.activate
 def demonstrate_http_errors() -> None:
     """Demonstrate HTTP status codes mapped to courier exceptions."""
+
+    # Prevent actual waiting during this demonstration.
+    client_module.wait_before_retry = no_wait_before_retry
 
     client = FastShipClient(token="demo-token")
 
@@ -71,20 +90,22 @@ def demonstrate_http_errors() -> None:
 
     print("M6: HTTP ERROR HANDLING DEMO\n")
 
-    for path, status, _ in examples:
-        try:
-            client.request("GET", path)
+    try:
+        for path, status, _ in examples:
+            try:
+                client.request("GET", path)
 
-        except CourierError as exc:
-            print(f"HTTP {status}: {type(exc).__name__}: {exc}")
+            except CourierError as exc:
+                print(f"HTTP {status}: {type(exc).__name__}: {exc}")
 
-            if isinstance(exc, ValidationFailed):
-                print("Field errors:", exc.field_errors)
+                if isinstance(exc, ValidationFailed):
+                    print("Field errors:", exc.field_errors)
 
-            if isinstance(exc, RateLimited):
-                print("Retry after:", exc.retry_after, "seconds")
+                if isinstance(exc, RateLimited):
+                    print("Retry after:", exc.retry_after, "seconds")
 
-    client.close()
+    finally:
+        client.close()
 
 
 if __name__ == "__main__":

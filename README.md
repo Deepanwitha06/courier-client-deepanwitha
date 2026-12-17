@@ -450,3 +450,129 @@ The demonstration covers:
 Successfully implemented centralized error handling with custom exceptions for HTTP errors and network failures.
 
 **Note:** Retryable errors are identified in M6. Actual retry logic and exponential backoff are covered in M7.
+
+
+## M7 · Timeouts and Retries with Exponential Backoff
+
+### Objective
+
+Implement automatic retries for temporary API failures using exponential backoff and jitter. Ensure that requests are retried only when repeating them is safe.
+
+### Concepts Covered
+
+- Retry mechanisms
+- Exponential backoff
+- Random jitter
+- HTTP `Retry-After` header
+- Connection errors and request timeouts
+- Idempotency and safe request repetition
+- Dependency injection for sleep functions
+
+### Retry Configuration
+
+The retry implementation is configured with:
+
+| Configuration | Value |
+|---|---|
+| Maximum attempts | 3 |
+| First retry delay | 0.5 seconds |
+| Second retry delay | 1.0 second |
+| Jitter | Up to 20% |
+| Retry-After | Honored when provided |
+
+### Retry Rules
+
+The client retries the following:
+
+- HTTP 429 – Too Many Requests
+- HTTP 502 – Bad Gateway
+- HTTP 503 – Service Unavailable
+- HTTP 504 – Gateway Timeout
+- Connection errors
+- Request timeouts
+
+The following methods can be retried:
+
+- GET
+- PUT
+- DELETE
+
+POST requests are retried only when an `Idempotency-Key` header is provided.
+
+Ordinary 4xx errors are not retried.
+
+### Exponential Backoff
+
+Exponential backoff increases the waiting time between retry attempts.
+
+Example:
+
+| Attempt | Base delay |
+|---|---:|
+| First retry | 0.5 seconds |
+| Second retry | 1.0 second |
+
+Random jitter of up to 20% is applied to avoid multiple clients retrying at exactly the same time.
+
+### Retry-After Header
+
+When the API returns a `Retry-After` header, the client uses the specified waiting time instead of the calculated backoff delay.
+
+Example:
+
+`Retry-After: 5`
+
+The client waits for 5 seconds before retrying.
+
+### Implementation
+
+A separate `retry.py` module contains:
+
+- `MAX_ATTEMPTS`
+- `RETRYABLE_STATUS_CODES`
+- `RETRYABLE_METHODS`
+- `is_retryable_request()`
+- `is_retryable_status()`
+- `wait_before_retry()`
+
+The `_request()` method in `client.py` integrates retry handling with the centralized exception handling implemented in M6.
+
+The sleep function is injectable, allowing the demo to record waiting times without actually delaying execution.
+
+### Demo Execution
+
+Run the M7 demonstration:
+
+```powershell
+python -m courier_client.m7_demo
+```
+
+The demo uses mocked HTTP responses through the `responses` library. It does not contact the actual courier API.
+
+### Demonstration Scenarios
+
+1. Temporary server errors: HTTP 503, HTTP 503, then HTTP 200.
+2. Rate limiting: HTTP 429 with a `Retry-After` header.
+3. POST request with an idempotency key: safely retries.
+4. POST request without an idempotency key: does not retry.
+5. Connection errors: retries until a successful response.
+6. Request timeouts: retries until a successful response.
+
+### Validation
+
+The following commands were executed:
+
+```powershell
+python -m black .
+python -m ruff check .
+python -m mypy src
+python -m courier_client.m7_demo
+```
+
+All six M7 demonstration scenarios completed successfully.
+
+### Outcome
+
+Implemented automatic retry handling with exponential backoff, jitter, `Retry-After` support, connection-error handling, timeout handling, and idempotency-based POST retry protection.
+
+**Note:** M7 completes the retry functionality. Pagination will be implemented in M8.

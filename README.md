@@ -575,4 +575,60 @@ All six M7 demonstration scenarios completed successfully.
 
 Implemented automatic retry handling with exponential backoff, jitter, `Retry-After` support, connection-error handling, timeout handling, and idempotency-based POST retry protection.
 
-**Note:** M7 completes the retry functionality. Pagination will be implemented in M8.
+**Note:** M7 completes the retry functionality.
+
+## M8: Shipment Pagination
+
+### Objective
+Implement lazy pagination to retrieve shipments page by page without loading all shipments into memory.
+
+### Concepts Covered
+- API pagination
+- Query parameters
+- Python generators
+- `yield` keyword
+- Lazy evaluation
+- Constant memory usage
+- Converting API responses into dataclass objects
+
+### API Endpoint
+`GET /shipments`
+
+Query parameters:
+- `status`: Filter shipments by status.
+- `page`: Current page number.
+- `page_size`: Number of shipments per page.
+
+### Implementation
+Implemented `iter_shipments(status=None, page_size=100)` in `FastShipClient`.
+
+The method:
+1. Starts fetching from page 1.
+2. Sends GET requests with pagination query parameters.
+3. Retrieves shipment records from the `items` field.
+4. Converts each record into a `Shipment` dataclass object.
+5. Uses `yield` to return shipments one at a time.
+6. Continues fetching pages using `next_page`.
+7. Stops when `next_page` is `None`.
+
+### Demo
+Run the pagination demonstration:
+
+`python -m courier_client.m8_demo`
+
+The demo uses mocked API responses and demonstrates:
+- Retrieving shipments from page 1.
+- Following the next-page link to page 2.
+- Returning three shipment objects.
+- Stopping when no next page is available.
+
+### Validation
+- Black formatting
+- Ruff linting
+- Mypy type checking
+- M7 retry demonstration
+- M8 pagination demonstration
+
+### Outcome
+Successfully implemented lazy shipment pagination using a Python generator. Shipments are processed one at a time, helping avoid loading large API responses into memory.
+
